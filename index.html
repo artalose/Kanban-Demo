@@ -1,1 +1,486 @@
-<h1>Hello</h1>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kanban Board</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for on-the-fly JSX transpilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+    <!-- React will attach itself to this div -->
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // Extract React hooks from the global window.React object
+        const { useState, useEffect, useRef } = React;
+
+        // --- Inline Icon Components (Replacing lucide-react imports for standalone use) ---
+        const Plus = ({ size = 24, className = "" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+        );
+        const Trash2 = ({ size = 24, className = "", title }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><title>{title}</title><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+        );
+        const X = ({ size = 24, className = "" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        );
+        const AlignLeft = ({ size = 24, className = "" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><line x1="21" x2="3" y1="6" y2="6"/><line x1="15" x2="3" y1="12" y2="12"/><line x1="17" x2="3" y1="18" y2="18"/></svg>
+        );
+        const Edit3 = ({ size = 24, className = "" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        );
+
+        // --- Main App Component ---
+        function App() {
+          const [board, setBoard] = useState({ columns: [] });
+          const [loading, setLoading] = useState(true);
+          
+          // UI State
+          const [editingCard, setEditingCard] = useState(null);
+          const [addingCardToCol, setAddingCardToCol] = useState(null);
+          const [newCardTitle, setNewCardTitle] = useState('');
+          const [addingColumn, setAddingColumn] = useState(false);
+          const [newColumnTitle, setNewColumnTitle] = useState('');
+
+          // --- 1. Data Fetching & Sync (Local Storage) ---
+          useEffect(() => {
+            const defaultBoard = {
+              columns: [
+                { id: 'col-1', title: 'To Do', cards: [] },
+                { id: 'col-2', title: 'In Progress', cards: [] },
+                { id: 'col-3', title: 'Done', cards: [] }
+              ]
+            };
+
+            try {
+              const savedBoard = localStorage.getItem('kanban_board_data');
+              if (savedBoard) {
+                setBoard(JSON.parse(savedBoard));
+              } else {
+                // Initialize with default columns if no data exists
+                localStorage.setItem('kanban_board_data', JSON.stringify(defaultBoard));
+                setBoard(defaultBoard);
+              }
+            } catch (error) {
+              console.error('Error loading board from local storage:', error);
+              // Fallback if localStorage is blocked (like in this preview environment)
+              setBoard(defaultBoard);
+            } finally {
+              setLoading(false);
+            }
+          }, []);
+
+          // --- 2. Board Update Helper ---
+          const updateBoard = (newBoard) => {
+            setBoard(newBoard);
+            try {
+              localStorage.setItem('kanban_board_data', JSON.stringify(newBoard));
+            } catch (error) {
+              console.error('Error saving board to local storage:', error);
+            }
+          };
+
+          // --- 4. Handlers ---
+          const handleAddColumn = () => {
+            if (!newColumnTitle.trim()) return;
+            
+            const newBoard = {
+              ...board,
+              columns: [
+                ...board.columns,
+                { id: crypto.randomUUID(), title: newColumnTitle.trim(), cards: [] }
+              ]
+            };
+            
+            updateBoard(newBoard);
+            setNewColumnTitle('');
+            setAddingColumn(false);
+          };
+
+          const handleDeleteColumn = (colId) => {
+            const newBoard = {
+              ...board,
+              columns: board.columns.filter(c => c.id !== colId)
+            };
+            updateBoard(newBoard);
+          };
+
+          const handleAddCard = (colId) => {
+            if (!newCardTitle.trim()) return;
+
+            // Use a deep copy to safely update nested arrays
+            const newBoard = JSON.parse(JSON.stringify(board));
+            const colIndex = newBoard.columns.findIndex(c => c.id === colId);
+            
+            if (colIndex !== -1) {
+              newBoard.columns[colIndex].cards.push({
+                id: crypto.randomUUID(),
+                title: newCardTitle.trim(),
+                description: ''
+              });
+              updateBoard(newBoard);
+            }
+            
+            setNewCardTitle('');
+            setAddingCardToCol(null);
+          };
+
+          const handleUpdateCard = (updatedCard) => {
+            const newBoard = JSON.parse(JSON.stringify(board));
+            
+            for (let col of newBoard.columns) {
+              const cardIndex = col.cards.findIndex(c => c.id === updatedCard.id);
+              if (cardIndex !== -1) {
+                col.cards[cardIndex] = updatedCard;
+                break;
+              }
+            }
+            
+            updateBoard(newBoard);
+            setEditingCard(null);
+          };
+
+          const handleDeleteCard = (cardId) => {
+            const newBoard = JSON.parse(JSON.stringify(board));
+            
+            for (let col of newBoard.columns) {
+              const cardIndex = col.cards.findIndex(c => c.id === cardId);
+              if (cardIndex !== -1) {
+                col.cards.splice(cardIndex, 1);
+                break;
+              }
+            }
+            
+            updateBoard(newBoard);
+            setEditingCard(null);
+          };
+
+          // --- 5. Drag and Drop Logic ---
+          const handleDragStart = (e, colIndex, cardIndex) => {
+            e.dataTransfer.setData('text/plain', JSON.stringify({ colIndex, cardIndex }));
+            e.dataTransfer.effectAllowed = 'move';
+            // Timeout to allow the drag visual to capture the original element before hiding it
+            setTimeout(() => {
+              e.target.style.opacity = '0.5';
+            }, 0);
+          };
+
+          const handleDragEnd = (e) => {
+            e.target.style.opacity = '1';
+          };
+
+          const handleDragOver = (e) => {
+            e.preventDefault(); // Necessary to allow dropping
+            e.dataTransfer.dropEffect = 'move';
+          };
+
+          const handleDropOnCard = (e, targetColIndex, targetCardIndex) => {
+            e.preventDefault();
+            e.stopPropagation(); // Prevent column drop from also firing
+            
+            try {
+              const data = e.dataTransfer.getData('text/plain');
+              if (!data) return;
+              const { colIndex: sourceColIndex, cardIndex: sourceCardIndex } = JSON.parse(data);
+
+              if (sourceColIndex === targetColIndex && sourceCardIndex === targetCardIndex) return;
+
+              const newBoard = JSON.parse(JSON.stringify(board));
+              const sourceCol = newBoard.columns[sourceColIndex];
+              const targetCol = newBoard.columns[targetColIndex];
+
+              // Remove from source
+              const [movedCard] = sourceCol.cards.splice(sourceCardIndex, 1);
+              
+              // Insert into target
+              targetCol.cards.splice(targetCardIndex, 0, movedCard);
+
+              updateBoard(newBoard);
+            } catch (err) {
+              console.error("Drop parsing error", err);
+            }
+          };
+
+          const handleDropOnColumn = (e, targetColIndex) => {
+            e.preventDefault();
+            
+            try {
+              const data = e.dataTransfer.getData('text/plain');
+              if (!data) return;
+              const { colIndex: sourceColIndex, cardIndex: sourceCardIndex } = JSON.parse(data);
+
+              const newBoard = JSON.parse(JSON.stringify(board));
+              const sourceCol = newBoard.columns[sourceColIndex];
+              const targetCol = newBoard.columns[targetColIndex];
+
+              // If dropping in the same column at the bottom, and it's already at the bottom, do nothing
+              if (sourceColIndex === targetColIndex && sourceCardIndex === targetCol.cards.length - 1) return;
+
+              // Remove from source
+              const [movedCard] = sourceCol.cards.splice(sourceCardIndex, 1);
+              
+              // Append to target
+              targetCol.cards.push(movedCard);
+
+              updateBoard(newBoard);
+            } catch (err) {
+              console.error("Drop parsing error", err);
+            }
+          };
+
+
+          if (loading) {
+            return (
+              <div className="min-h-screen bg-slate-50 flex items-center justify-center font-sans">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+              </div>
+            );
+          }
+
+          return (
+            <div className="min-h-screen bg-indigo-50/50 font-sans text-slate-800 flex flex-col">
+              {/* Header */}
+              <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between sticky top-0 z-10">
+                <div className="flex items-center gap-2">
+                  <div className="bg-indigo-600 p-2 rounded-lg text-white">
+                <AlignLeft size={20} />
+              </div>
+              <h1 className="text-xl font-bold text-slate-800 tracking-tight">Project Board</h1>
+            </div>
+            <div className="text-sm text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-green-500"></div>
+              Saved Locally
+            </div>
+          </header>
+
+          {/* Board Canvas */}
+              <main className="flex-1 overflow-x-auto p-6">
+                <div className="flex gap-6 items-start h-full pb-4">
+                  
+                  {board.columns.map((col, colIndex) => (
+                    <div 
+                      key={col.id}
+                      className="bg-slate-100 rounded-xl min-w-[320px] max-w-[320px] flex flex-col shadow-sm border border-slate-200/60 max-h-full shrink-0"
+                      onDragOver={handleDragOver}
+                      onDrop={(e) => handleDropOnColumn(e, colIndex)}
+                    >
+                      {/* Column Header */}
+                      <div className="p-4 pb-2 flex items-center justify-between group cursor-grab">
+                        <h3 className="font-semibold text-slate-700">{col.title}</h3>
+                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="text-xs font-medium text-slate-400 bg-slate-200 px-2 py-0.5 rounded-full">
+                            {col.cards.length}
+                          </span>
+                          <button 
+                            onClick={() => handleDeleteColumn(col.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-slate-200 rounded transition-colors"
+                            title="Delete list"
+                          >
+                            <Trash2 size={16} title="Delete list" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Cards Container */}
+                      <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-[50px]">
+                        {col.cards.map((card, cardIndex) => (
+                          <div
+                            key={card.id}
+                            draggable
+                            onDragStart={(e) => handleDragStart(e, colIndex, cardIndex)}
+                            onDragEnd={handleDragEnd}
+                            onDragOver={handleDragOver}
+                            onDrop={(e) => handleDropOnCard(e, colIndex, cardIndex)}
+                            onClick={() => setEditingCard({ ...card, colId: col.id })}
+                            className="bg-white p-3.5 rounded-lg shadow-sm border border-slate-200 cursor-grab active:cursor-grabbing hover:border-indigo-300 hover:shadow transition-all group"
+                          >
+                            <div className="flex justify-between items-start gap-2">
+                              <p className="text-sm font-medium text-slate-700 leading-snug">{card.title}</p>
+                              <button className="text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity hover:text-indigo-600 mt-0.5 shrink-0">
+                                <Edit3 size={14} />
+                              </button>
+                            </div>
+                            {card.description && (
+                              <div className="mt-2 text-xs text-slate-500 line-clamp-2">
+                                <AlignLeft size={12} className="inline mr-1" />
+                                Has description
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                        
+                        {/* Add Card Inline Form */}
+                        {addingCardToCol === col.id ? (
+                          <div className="bg-white p-2 rounded-lg shadow-sm border border-indigo-200">
+                            <textarea
+                              autoFocus
+                              placeholder="Enter a title for this card..."
+                              className="w-full text-sm p-2 bg-transparent resize-none outline-none text-slate-700 min-h-[60px]"
+                              value={newCardTitle}
+                              onChange={(e) => setNewCardTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                  e.preventDefault();
+                                  handleAddCard(col.id);
+                                }
+                              }}
+                            />
+                            <div className="flex items-center gap-2 mt-2">
+                              <button 
+                                onClick={() => handleAddCard(col.id)}
+                                className="bg-indigo-600 text-white px-3 py-1.5 rounded text-sm font-medium hover:bg-indigo-700 transition-colors"
+                              >
+                                Add card
+                              </button>
+                              <button 
+                                onClick={() => {
+                                  setAddingCardToCol(null);
+                                  setNewCardTitle('');
+                                }}
+                                className="p-1.5 text-slate-500 hover:bg-slate-100 rounded transition-colors"
+                              >
+                                <X size={18} />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setAddingCardToCol(col.id)}
+                            className="flex items-center gap-2 w-full p-2 text-sm font-medium text-slate-500 hover:bg-slate-200/50 hover:text-slate-700 rounded-lg transition-colors"
+                          >
+                            <Plus size={16} />
+                            Add a card
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* Add Column Button */}
+                  <div className="min-w-[320px] shrink-0">
+                    {addingColumn ? (
+                      <div className="bg-slate-100 p-3 rounded-xl shadow-sm border border-slate-200">
+                        <input
+                          autoFocus
+                          type="text"
+                          placeholder="Enter list title..."
+                          className="w-full text-sm p-2 rounded border border-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500/20 bg-white"
+                          value={newColumnTitle}
+                          onChange={(e) => setNewColumnTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleAddColumn();
+                          }}
+                        />
+                        <div className="flex items-center gap-2 mt-3">
+                          <button 
+                            onClick={handleAddColumn}
+                            className="bg-indigo-600 text-white px-3 py-1.5 rounded text-sm font-medium hover:bg-indigo-700 transition-colors"
+                          >
+                            Add list
+                          </button>
+                          <button 
+                            onClick={() => {
+                              setAddingColumn(false);
+                              setNewColumnTitle('');
+                            }}
+                            className="p-1.5 text-slate-500 hover:bg-slate-200 rounded transition-colors"
+                          >
+                            <X size={18} />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => setAddingColumn(true)}
+                        className="flex items-center gap-2 w-full p-4 bg-white/50 backdrop-blur-sm border border-slate-200 border-dashed text-slate-600 font-medium rounded-xl hover:bg-white hover:border-indigo-300 hover:text-indigo-600 transition-all shadow-sm"
+                      >
+                        <Plus size={20} />
+                        Add another list
+                      </button>
+                    )}
+                  </div>
+
+                </div>
+              </main>
+
+              {/* Edit Card Modal */}
+              {editingCard && (
+                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
+                  <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+                    <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between">
+                      <div className="flex items-start gap-3 mt-1">
+                        <AlignLeft className="text-slate-400 shrink-0 mt-0.5" size={20} />
+                        <input 
+                          type="text" 
+                          value={editingCard.title}
+                          onChange={(e) => setEditingCard({...editingCard, title: e.target.value})}
+                          className="font-semibold text-lg text-slate-800 bg-transparent outline-none focus:ring-2 focus:ring-indigo-500/20 rounded px-1 -ml-1 w-full"
+                        />
+                      </div>
+                      <button 
+                        onClick={() => setEditingCard(null)}
+                        className="p-2 text-slate-400 hover:bg-slate-100 rounded-full transition-colors shrink-0"
+                      >
+                        <X size={20} />
+                      </button>
+                    </div>
+                    
+                    <div className="p-6 flex-1 overflow-y-auto">
+                      <h4 className="text-sm font-medium text-slate-700 mb-2 flex items-center gap-2">
+                        Description
+                      </h4>
+                      <textarea
+                        placeholder="Add a more detailed description..."
+                        value={editingCard.description || ''}
+                        onChange={(e) => setEditingCard({...editingCard, description: e.target.value})}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm text-slate-700 min-h-[120px] outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 focus:bg-white transition-all resize-y"
+                      />
+                    </div>
+                    
+                    <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+                      <button 
+                        onClick={() => handleDeleteCard(editingCard.id)}
+                        className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 size={16} />
+                        Delete Card
+                      </button>
+                      <div className="flex gap-2">
+                        <button 
+                          onClick={() => setEditingCard(null)}
+                          className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-200 rounded-lg transition-colors"
+                        >
+                          Cancel
+                        </button>
+                        <button 
+                          onClick={() => handleUpdateCard(editingCard)}
+                          className="px-4 py-2 text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 rounded-lg shadow-sm transition-colors"
+                        >
+                          Save Changes
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+            </div>
+          );
+        }
+
+        // --- Render the Application ---
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
